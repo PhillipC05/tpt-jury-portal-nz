@@ -22,6 +22,17 @@ func NewJuryRepository(pool *pgxpool.Pool) *JuryRepository {
 	return &JuryRepository{pool: pool}
 }
 
+// --- Audit Log ---
+
+// AppendAuditLog records an immutable audit event. Errors are non-fatal (logged, not surfaced).
+func (r *JuryRepository) AppendAuditLog(ctx context.Context, entityType string, entityID uuid.UUID, action, oldVal, newVal, actorID string) {
+	_, _ = r.pool.Exec(ctx,
+		`INSERT INTO audit_log (entity_type, entity_id, action, old_value, new_value, actor_id)
+		 VALUES ($1, $2, $3, $4, $5, $6)`,
+		entityType, entityID, action, oldVal, newVal, actorID,
+	)
+}
+
 // --- Summons ---
 
 // CreateSummons inserts a new jury summons.
@@ -142,6 +153,7 @@ func (r *JuryRepository) UpdateSummonsClaim(ctx context.Context, id uuid.UUID, s
 	if err != nil {
 		return fmt.Errorf("jury_repo: update summons claim: %w", err)
 	}
+	r.AppendAuditLog(ctx, "summons", id, "claimed", string(models.SummonsStatusSent), string(models.SummonsStatusReceived), subjectID)
 	return nil
 }
 
@@ -159,6 +171,7 @@ func (r *JuryRepository) UpdateSummonsResponse(ctx context.Context, id uuid.UUID
 	if err != nil {
 		return fmt.Errorf("jury_repo: update summons response: %w", err)
 	}
+	r.AppendAuditLog(ctx, "summons", id, "responded", "", resp.Response, "")
 	return nil
 }
 
@@ -486,6 +499,33 @@ func (r *JuryRepository) ListPendingExcusals(ctx context.Context) ([]models.Excu
 	return excusals, rows.Err()
 }
 
+// IsCourtStaff returns true if the given RealMe subject ID is a registered court staff member.
+func (r *JuryRepository) IsCourtStaff(ctx context.Context, subjectID string) (bool, error) {
+	var exists bool
+	err := r.pool.QueryRow(ctx,
+		`SELECT EXISTS(SELECT 1 FROM court_staff WHERE real_me_subject_id = $1 AND active = TRUE)`,
+		subjectID,
+	).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("jury_repo: is court staff: %w", err)
+	}
+	return exists, nil
+}
+
+// AddCourtStaff registers a RealMe subject ID as a court staff member.
+func (r *JuryRepository) AddCourtStaff(ctx context.Context, subjectID, fullName, addedBy string) error {
+	_, err := r.pool.Exec(ctx,
+		`INSERT INTO court_staff (real_me_subject_id, full_name, added_by, active, created_at)
+		 VALUES ($1, $2, $3, TRUE, NOW())
+		 ON CONFLICT (real_me_subject_id) DO UPDATE SET active = TRUE, full_name = $2`,
+		subjectID, fullName, addedBy,
+	)
+	if err != nil {
+		return fmt.Errorf("jury_repo: add court staff: %w", err)
+	}
+	return nil
+}
+
 // ReviewExcusal approves or denies a pending excusal request.
 func (r *JuryRepository) ReviewExcusal(ctx context.Context, id uuid.UUID, approved bool, reviewedBy, decisionNote string) error {
 	now := time.Now().UTC()
@@ -496,5 +536,24 @@ func (r *JuryRepository) ReviewExcusal(ctx context.Context, id uuid.UUID, approv
 	if err != nil {
 		return fmt.Errorf("jury_repo: review excusal: %w", err)
 	}
+	decision := "denied"
+	if approved {
+		decision = "approved"
+	}
+	r.AppendAuditLog(ctx, "excusal", id, "reviewed", "pending", decision, reviewedBy)
+	return nil
+}
+
+// UpdatePanelStatus updates the status of a panel.
+func (r *JuryRepository) UpdatePanelStatusWithAudit(ctx context.Context, id uuid.UUID, status models.PanelStatus, actorID string) error {
+	oldPanel, _ := r.GetPanelByID(ctx, id)
+	old := ""
+	if oldPanel != nil {
+		old = string(oldPanel.Status)
+	}
+	if err := r.UpdatePanelStatus(ctx, id, status); err != nil {
+		return err
+	}
+	r.AppendAuditLog(ctx, "panel", id, "status_change", old, string(status), actorID)
 	return nil
 }

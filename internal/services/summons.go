@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -13,6 +14,15 @@ import (
 	"github.com/tpt-nz/tpt-jury-portal-nz/internal/models"
 	"github.com/tpt-nz/tpt-jury-portal-nz/internal/repository"
 )
+
+// ErrNotFound is returned when a requested entity does not exist.
+var ErrNotFound = errors.New("not found")
+
+// ErrForbidden is returned when an action is not permitted for the requesting user.
+var ErrForbidden = errors.New("forbidden")
+
+// ErrConflict is returned when an action conflicts with existing state.
+var ErrConflict = errors.New("conflict")
 
 // SummonsService handles digital summons dispatch and management.
 type SummonsService struct {
@@ -80,11 +90,11 @@ func (s *SummonsService) ClaimSummons(ctx context.Context, summonsID uuid.UUID, 
 		return nil, fmt.Errorf("summons: claim: get: %w", err)
 	}
 	if summons == nil {
-		return nil, fmt.Errorf("summons: claim: not found")
+		return nil, fmt.Errorf("summons: claim: %w", ErrNotFound)
 	}
 
 	if summons.RealMeSubjectID != "" && summons.RealMeSubjectID != subjectID {
-		return nil, fmt.Errorf("summons: claim: already claimed by another user")
+		return nil, fmt.Errorf("summons: claim: %w: already claimed by another user", ErrConflict)
 	}
 
 	if err := s.repo.UpdateSummonsClaim(ctx, summonsID, subjectID); err != nil {
@@ -104,10 +114,10 @@ func (s *SummonsService) RespondToSummons(ctx context.Context, summonsID uuid.UU
 		return fmt.Errorf("summons: respond: get: %w", err)
 	}
 	if summons == nil {
-		return fmt.Errorf("summons: respond: not found")
+		return fmt.Errorf("summons: respond: %w", ErrNotFound)
 	}
 	if summons.RealMeSubjectID != subjectID {
-		return fmt.Errorf("summons: respond: not owned by user")
+		return fmt.Errorf("summons: respond: %w: not owned by user", ErrForbidden)
 	}
 
 	if err := s.repo.UpdateSummonsResponse(ctx, summonsID, resp); err != nil {
@@ -125,4 +135,32 @@ func (s *SummonsService) GetMySummons(ctx context.Context, subjectID string) ([]
 		return nil, fmt.Errorf("summons: get my: %w", err)
 	}
 	return summons, nil
+}
+
+// SubmitExcusal creates an excusal request for a summons owned by the given subject.
+func (s *SummonsService) SubmitExcusal(ctx context.Context, summonsID uuid.UUID, subjectID string, req *models.ExcusalRequest) (*models.Excusal, error) {
+	summons, err := s.repo.GetSummonsByID(ctx, summonsID)
+	if err != nil {
+		return nil, fmt.Errorf("summons: excusal: get: %w", err)
+	}
+	if summons == nil {
+		return nil, fmt.Errorf("summons: excusal: %w", ErrNotFound)
+	}
+	if summons.RealMeSubjectID != subjectID {
+		return nil, fmt.Errorf("summons: excusal: %w: not owned by user", ErrForbidden)
+	}
+
+	excusal := &models.Excusal{
+		SummonsID:       summonsID,
+		RealMeSubjectID: subjectID,
+		Reason:          req.Reason,
+		Detail:          req.Detail,
+	}
+
+	if err := s.repo.CreateExcusal(ctx, excusal); err != nil {
+		return nil, fmt.Errorf("summons: excusal: create: %w", err)
+	}
+
+	s.logger.InfoContext(ctx, "excusal submitted", "summons_id", summonsID, "reason", req.Reason)
+	return excusal, nil
 }

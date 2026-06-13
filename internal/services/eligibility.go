@@ -36,30 +36,32 @@ func (s *EligibilityService) SubmitQuestionnaire(ctx context.Context, summonsID 
 		return nil, fmt.Errorf("eligibility: get summons: %w", err)
 	}
 	if summons == nil {
-		return nil, fmt.Errorf("eligibility: summons not found")
+		return nil, fmt.Errorf("eligibility: %w", ErrNotFound)
 	}
 	if summons.RealMeSubjectID != subjectID {
-		return nil, fmt.Errorf("eligibility: summons not owned by user")
+		return nil, fmt.Errorf("eligibility: %w: summons not owned by user", ErrForbidden)
 	}
 
 	// Run eligibility checks
 	disqualReason := s.checkDisqualification(sub)
 
 	q := &models.Questionnaire{
-		SummonsID:       summonsID,
-		RealMeSubjectID: subjectID,
-		IsNZCitizen:     sub.IsNZCitizen,
-		IsResident:      sub.IsResident,
-		ConvictRecord:   sub.ConvictRecord,
-		ConvictionDetail: sub.ConvictionDetail,
-		Occupation:      sub.Occupation,
-		Employer:        sub.Employer,
-		HasMedicalCondition:  sub.HasMedicalCondition,
-		MedicalDetail:        sub.MedicalDetail,
-		HasCaregivingDuties:  sub.HasCaregivingDuties,
-		CaregivingDetail:     sub.CaregivingDetail,
-		IsStudent:            sub.IsStudent,
-		StudentDetail:        sub.StudentDetail,
+		SummonsID:             summonsID,
+		RealMeSubjectID:       subjectID,
+		IsNZCitizen:           sub.IsNZCitizen,
+		IsResident:            sub.IsResident,
+		ConvictRecord:         sub.ConvictRecord,
+		ConvictionDetail:      sub.ConvictionDetail,
+		Occupation:            sub.Occupation,
+		Employer:              sub.Employer,
+		HasMedicalCondition:   sub.HasMedicalCondition,
+		MedicalDetail:         sub.MedicalDetail,
+		HasCaregivingDuties:   sub.HasCaregivingDuties,
+		CaregivingDetail:      sub.CaregivingDetail,
+		IsStudent:             sub.IsStudent,
+		StudentDetail:         sub.StudentDetail,
+		ServiceInLastTwoYears: sub.ServiceInLastTwoYears,
+		PreviousServiceDate:   sub.PreviousServiceDate,
 	}
 
 	if disqualReason != "" {

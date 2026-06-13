@@ -22,6 +22,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/tpt-nz/tpt-jury-portal-nz/internal/handlers"
+	portalmiddleware "github.com/tpt-nz/tpt-jury-portal-nz/internal/middleware"
 	"github.com/tpt-nz/tpt-jury-portal-nz/internal/models"
 	"github.com/tpt-nz/tpt-jury-portal-nz/internal/repository"
 	"github.com/tpt-nz/tpt-jury-portal-nz/internal/services"
@@ -87,7 +88,7 @@ func main() {
 	r.Use(middleware.Timeout(60 * time.Second))
 
 	// CORS for web frontend
-	r.Use(corsMiddleware)
+	r.Use(corsMiddleware(cfg.AllowedOrigin))
 
 	// Health check
 	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
@@ -117,18 +118,62 @@ func main() {
 		r.Post("/summons/{id}/respond", jurorHandler.RespondToSummons)
 		r.Post("/summons/{id}/questionnaire", jurorHandler.SubmitQuestionnaire)
 		r.Get("/summons/{id}/questionnaire", jurorHandler.GetQuestionnaire)
+		r.Post("/summons/{id}/excusal", jurorHandler.SubmitExcusal)
 	})
 
-	// Court staff routes (require RealMe Verified identity)
+	// Staff self-registration endpoint: only works when BOOTSTRAP_STAFF_KEY is set.
+	// First admin sets the key in the environment, POSTs with it to register themselves, then disables it.
+	bootstrapKey := getEnv("BOOTSTRAP_STAFF_KEY", "")
+	if bootstrapKey != "" {
+		r.With(realMeProvider.RequireVerified()).Post("/admin/staff/bootstrap", func(w http.ResponseWriter, r *http.Request) {
+			var req struct {
+				Key string `json:"key"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Key != bootstrapKey {
+				respondJSON(w, http.StatusForbidden, map[string]string{"error": "invalid bootstrap key"})
+				return
+			}
+			identity := realme.IdentityFromContext(r.Context())
+			if err := juryRepo.AddCourtStaff(r.Context(), identity.FLT, identity.FullName, "bootstrap"); err != nil {
+				logger.ErrorContext(r.Context(), "bootstrap staff failed", "error", err)
+				respondJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to register staff"})
+				return
+			}
+			respondJSON(w, http.StatusOK, map[string]string{"status": "registered as court staff"})
+		})
+	}
+
+	// Court staff routes (require RealMe Verified identity + court staff role)
+	requireStaff := portalmiddleware.RequireCourtStaff(juryRepo, logger)
 	r.Group(func(r chi.Router) {
 		r.Use(realMeProvider.RequireVerified())
+		r.Use(requireStaff)
 
 		r.Get("/court/summons", courtHandler.ListAllSummons)
 		r.Post("/court/summons", courtHandler.DispatchSummons)
 		r.Get("/court/panels", courtHandler.ListPanels)
 		r.Post("/court/panels", courtHandler.CreatePanel)
 		r.Get("/court/panels/{id}", courtHandler.GetPanel)
+		r.Put("/court/panels/{id}/status", courtHandler.UpdatePanelStatus)
 		r.Post("/court/panels/members", courtHandler.AddJurorToPanel)
+		r.Put("/court/panels/members/{memberId}/status", courtHandler.UpdatePanelMemberStatus)
+		r.Post("/court/staff", func(w http.ResponseWriter, r *http.Request) {
+			actor := realme.IdentityFromContext(r.Context())
+			var req struct {
+				SubjectID string `json:"subjectId"`
+				FullName  string `json:"fullName"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.SubjectID == "" {
+				respondJSON(w, http.StatusBadRequest, map[string]string{"error": "subjectId required"})
+				return
+			}
+			if err := juryRepo.AddCourtStaff(r.Context(), req.SubjectID, req.FullName, actor.FLT); err != nil {
+				logger.ErrorContext(r.Context(), "add court staff failed", "error", err)
+				respondJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to add staff"})
+				return
+			}
+			respondJSON(w, http.StatusCreated, map[string]string{"status": "staff member added"})
+		})
 		r.Get("/court/excusals", func(w http.ResponseWriter, r *http.Request) {
 			excusals, err := panelSvc.GetPendingExcusals(r.Context())
 			if err != nil {
@@ -196,6 +241,7 @@ type Config struct {
 	RealMeIdPMetadataFile string
 	RealMeIdPMetadataURL  string
 	CookieDomain         string
+	AllowedOrigin        string
 }
 
 func loadConfig(logger *slog.Logger) *Config {
@@ -210,6 +256,7 @@ func loadConfig(logger *slog.Logger) *Config {
 		RealMeIdPMetadataFile: getEnv("REALME_IDP_METADATA_FILE", ""),
 		RealMeIdPMetadataURL:  getEnv("REALME_IDP_METADATA_URL", ""),
 		CookieDomain:         getEnv("COOKIE_DOMAIN", ""),
+		AllowedOrigin:        getEnv("ALLOWED_ORIGIN", "http://localhost:3008"),
 	}
 
 	if cfg.RealMeIdPMetadataFile == "" && cfg.RealMeIdPMetadataURL == "" {
@@ -227,20 +274,26 @@ func getEnv(key, fallback string) string {
 	return fallback
 }
 
-func corsMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-		w.Header().Set("Access-Control-Allow-Credentials", "true")
+func corsMiddleware(allowedOrigin string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			origin := r.Header.Get("Origin")
+			if origin == allowedOrigin {
+				w.Header().Set("Access-Control-Allow-Origin", origin)
+				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-CSRF-Token")
+				w.Header().Set("Access-Control-Allow-Credentials", "true")
+				w.Header().Set("Vary", "Origin")
+			}
 
-		if r.Method == "OPTIONS" {
-			w.WriteHeader(http.StatusOK)
-			return
-		}
+			if r.Method == "OPTIONS" {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
 
-		next.ServeHTTP(w, r)
-	})
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 func respondJSON(w http.ResponseWriter, status int, data interface{}) {

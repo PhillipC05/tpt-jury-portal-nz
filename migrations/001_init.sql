@@ -1,18 +1,16 @@
-SET search_path TO jury_portal;
-
 -- 001_init.sql
 -- Secure Jury Duty Portal - Database Schema
---
--- Tables for jury summons management, eligibility questionnaires,
--- jury panels, panel members, and excusal requests.
 
 BEGIN;
+
+CREATE SCHEMA IF NOT EXISTS jury_portal;
+SET search_path TO jury_portal;
 
 -- Summons: digital jury summonses issued to citizens
 CREATE TABLE IF NOT EXISTS summons (
     id                UUID PRIMARY KEY,
     token             TEXT NOT NULL UNIQUE,
-    real_me_subject_id TEXT DEFAULT '',
+    real_me_subject_id TEXT NOT NULL DEFAULT '',
     full_name         TEXT NOT NULL,
     dob               TEXT NOT NULL,              -- YYYY-MM-DD
     address           TEXT NOT NULL DEFAULT '',
@@ -109,5 +107,29 @@ CREATE TABLE IF NOT EXISTS excusals (
 
 CREATE INDEX IF NOT EXISTS excusals_summons_idx ON excusals(summons_id);
 CREATE INDEX IF NOT EXISTS excusals_reviewed_idx ON excusals(reviewed_at);
+
+-- Court Staff: RealMe subjects authorised to use court staff endpoints
+CREATE TABLE IF NOT EXISTS court_staff (
+    real_me_subject_id TEXT PRIMARY KEY,
+    full_name          TEXT NOT NULL DEFAULT '',
+    added_by           TEXT NOT NULL DEFAULT '',
+    active             BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Audit Log: immutable record of every status change for legal compliance
+CREATE TABLE IF NOT EXISTS audit_log (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    entity_type TEXT NOT NULL,  -- 'summons', 'questionnaire', 'excusal', 'panel', 'panel_member'
+    entity_id   UUID NOT NULL,
+    action      TEXT NOT NULL,  -- e.g. 'status_change', 'claimed', 'responded', 'excusal_reviewed'
+    old_value   TEXT NOT NULL DEFAULT '',
+    new_value   TEXT NOT NULL DEFAULT '',
+    actor_id    TEXT NOT NULL DEFAULT '',  -- RealMe FLT of the actor, or 'system'
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS audit_log_entity_idx ON audit_log(entity_type, entity_id);
+CREATE INDEX IF NOT EXISTS audit_log_created_idx ON audit_log(created_at DESC);
 
 COMMIT;

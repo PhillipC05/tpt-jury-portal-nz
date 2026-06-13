@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -21,6 +22,8 @@ type CourtPanelService interface {
 	CreatePanel(ctx context.Context, panel *models.Panel) (*models.Panel, error)
 	GetPanel(ctx context.Context, id uuid.UUID) (*models.Panel, []models.PanelMember, error)
 	AddJurorToPanel(ctx context.Context, panelID, summonsID uuid.UUID, fullName string) error
+	UpdatePanelStatus(ctx context.Context, id uuid.UUID, status models.PanelStatus) error
+	UpdatePanelMemberStatus(ctx context.Context, memberID uuid.UUID, status models.PanelStatus) error
 	GetPendingExcusals(ctx context.Context) ([]models.Excusal, error)
 	ReviewExcusal(ctx context.Context, excusalID uuid.UUID, approved bool, reviewedBy string) error
 }
@@ -47,7 +50,19 @@ func (h *CourtHandler) ListAllSummons(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	summons, total, err := h.svc.ListAllSummons(r.Context(), 100, 0)
+	limit := 100
+	offset := 0
+	if v := r.URL.Query().Get("limit"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 && n <= 500 {
+			limit = n
+		}
+	}
+	if v := r.URL.Query().Get("offset"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			offset = n
+		}
+	}
+	summons, total, err := h.svc.ListAllSummons(r.Context(), limit, offset)
 	if err != nil {
 		h.logger.ErrorContext(r.Context(), "list all summons failed", "error", err)
 		respondJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to list summons"})
@@ -244,6 +259,86 @@ func (h *CourtHandler) AddJurorToPanel(w http.ResponseWriter, r *http.Request) {
 	}
 
 	respondJSON(w, http.StatusOK, map[string]string{"status": "juror added to panel"})
+}
+
+// UpdatePanelStatus changes the status of a panel.
+func (h *CourtHandler) UpdatePanelStatus(w http.ResponseWriter, r *http.Request) {
+	identity := realme.IdentityFromContext(r.Context())
+	if identity == nil {
+		respondJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+
+	panelIDStr := chi.URLParam(r, "id")
+	panelID, err := uuid.Parse(panelIDStr)
+	if err != nil {
+		respondJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid panel id"})
+		return
+	}
+
+	var req struct {
+		Status string `json:"status"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		respondJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+
+	status := models.PanelStatus(req.Status)
+	switch status {
+	case models.PanelStatusPending, models.PanelStatusSeated, models.PanelStatusStandby, models.PanelStatusDismissed:
+	default:
+		respondJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid status; must be pending, seated, standby, or dismissed"})
+		return
+	}
+
+	if err := h.svc.UpdatePanelStatus(r.Context(), panelID, status); err != nil {
+		h.logger.ErrorContext(r.Context(), "update panel status failed", "error", err)
+		respondJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to update panel status"})
+		return
+	}
+
+	respondJSON(w, http.StatusOK, map[string]string{"status": string(status)})
+}
+
+// UpdatePanelMemberStatus changes the status of a panel member.
+func (h *CourtHandler) UpdatePanelMemberStatus(w http.ResponseWriter, r *http.Request) {
+	identity := realme.IdentityFromContext(r.Context())
+	if identity == nil {
+		respondJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+
+	memberIDStr := chi.URLParam(r, "memberId")
+	memberID, err := uuid.Parse(memberIDStr)
+	if err != nil {
+		respondJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid member id"})
+		return
+	}
+
+	var req struct {
+		Status string `json:"status"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		respondJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+
+	status := models.PanelStatus(req.Status)
+	switch status {
+	case models.PanelStatusPending, models.PanelStatusSeated, models.PanelStatusStandby, models.PanelStatusDismissed:
+	default:
+		respondJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid status"})
+		return
+	}
+
+	if err := h.svc.UpdatePanelMemberStatus(r.Context(), memberID, status); err != nil {
+		h.logger.ErrorContext(r.Context(), "update panel member status failed", "error", err)
+		respondJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to update member status"})
+		return
+	}
+
+	respondJSON(w, http.StatusOK, map[string]string{"status": string(status)})
 }
 
 // ReviewExcusal approves or denies a pending excusal request.

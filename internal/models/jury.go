@@ -140,18 +140,20 @@ type SummonsClaimRequest struct {
 
 // QuestionnaireSubmission is the payload for submitting eligibility answers.
 type QuestionnaireSubmission struct {
-	IsNZCitizen         bool   `json:"isNzCitizen"`
-	IsResident          bool   `json:"isResident"`
-	ConvictRecord       string `json:"convictRecord"`
-	ConvictionDetail    string `json:"convictionDetail,omitempty"`
-	Occupation          string `json:"occupation,omitempty"`
-	Employer            string `json:"employer,omitempty"`
-	HasMedicalCondition bool   `json:"hasMedicalCondition"`
-	MedicalDetail       string `json:"medicalDetail,omitempty"`
-	HasCaregivingDuties bool   `json:"hasCaregivingDuties"`
-	CaregivingDetail    string `json:"caregivingDetail,omitempty"`
-	IsStudent           bool   `json:"isStudent"`
-	StudentDetail       string `json:"studentDetail,omitempty"`
+	IsNZCitizen              bool       `json:"isNzCitizen"`
+	IsResident               bool       `json:"isResident"`
+	ConvictRecord            string     `json:"convictRecord"`
+	ConvictionDetail         string     `json:"convictionDetail,omitempty"`
+	Occupation               string     `json:"occupation,omitempty"`
+	Employer                 string     `json:"employer,omitempty"`
+	HasMedicalCondition      bool       `json:"hasMedicalCondition"`
+	MedicalDetail            string     `json:"medicalDetail,omitempty"`
+	HasCaregivingDuties      bool       `json:"hasCaregivingDuties"`
+	CaregivingDetail         string     `json:"caregivingDetail,omitempty"`
+	IsStudent                bool       `json:"isStudent"`
+	StudentDetail            string     `json:"studentDetail,omitempty"`
+	ServiceInLastTwoYears    bool       `json:"serviceInLastTwoYears"`
+	PreviousServiceDate      *time.Time `json:"previousServiceDate,omitempty"`
 }
 
 // ExcusalRequest is the payload for requesting excusal from jury service.

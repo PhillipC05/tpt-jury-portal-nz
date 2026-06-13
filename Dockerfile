@@ -4,10 +4,14 @@ RUN apk add --no-cache git ca-certificates
 
 WORKDIR /src
 
-# Cache dependency downloads
+# Copy workspace file and all module manifests first to cache dependency downloads
+COPY go.work go.work.sum* ./
 COPY go.mod go.sum ./
-RUN go mod download
+COPY packages/realme-go/go.mod packages/realme-go/go.sum ./packages/realme-go/
 
+RUN go work sync && go mod download
+
+# Copy the full source (workspace modules included)
 COPY . .
 
 RUN CGO_ENABLED=0 GOOS=linux go build -o /app/server ./cmd/server

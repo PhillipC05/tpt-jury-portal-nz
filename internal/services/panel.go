@@ -119,6 +119,24 @@ func (s *PanelService) GetPendingExcusals(ctx context.Context) ([]models.Excusal
 	return excusals, nil
 }
 
+// UpdatePanelStatus changes the status of a panel.
+func (s *PanelService) UpdatePanelStatus(ctx context.Context, id uuid.UUID, status models.PanelStatus) error {
+	if err := s.repo.UpdatePanelStatus(ctx, id, status); err != nil {
+		return fmt.Errorf("panel: update status: %w", err)
+	}
+	s.logger.InfoContext(ctx, "panel status updated", "id", id, "status", status)
+	return nil
+}
+
+// UpdatePanelMemberStatus changes the status of a panel member.
+func (s *PanelService) UpdatePanelMemberStatus(ctx context.Context, memberID uuid.UUID, status models.PanelStatus) error {
+	if err := s.repo.UpdatePanelMemberStatus(ctx, memberID, status); err != nil {
+		return fmt.Errorf("panel: update member status: %w", err)
+	}
+	s.logger.InfoContext(ctx, "panel member status updated", "member_id", memberID, "status", status)
+	return nil
+}
+
 // ReviewExcusal approves or denies a pending excusal request.
 func (s *PanelService) ReviewExcusal(ctx context.Context, excusalID uuid.UUID, approved bool, reviewedBy string) error {
 	decisionNote := "excused"

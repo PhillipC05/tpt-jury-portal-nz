@@ -4,6 +4,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 
@@ -20,6 +21,7 @@ type SummonsService interface {
 	ClaimSummons(ctx context.Context, summonsID uuid.UUID, subjectID string) (*models.Summons, error)
 	RespondToSummons(ctx context.Context, summonsID uuid.UUID, resp *models.SummonsResponse, subjectID string) error
 	GetMySummons(ctx context.Context, subjectID string) ([]models.Summons, error)
+	SubmitExcusal(ctx context.Context, summonsID uuid.UUID, subjectID string, req *models.ExcusalRequest) (*models.Excusal, error)
 }
 
 // EligibilityService is the interface the juror handler depends on.
@@ -94,7 +96,14 @@ func (h *JurorHandler) ClaimSummons(w http.ResponseWriter, r *http.Request) {
 	claimed, err := h.summonsSvc.ClaimSummons(r.Context(), summons.ID, identity.FLT)
 	if err != nil {
 		h.logger.ErrorContext(r.Context(), "claim summons failed", "error", err)
-		respondJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		switch {
+		case errors.Is(err, services.ErrNotFound):
+			respondJSON(w, http.StatusNotFound, map[string]string{"error": "summons not found"})
+		case errors.Is(err, services.ErrConflict):
+			respondJSON(w, http.StatusConflict, map[string]string{"error": "summons already claimed by another user"})
+		default:
+			respondJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to claim summons"})
+		}
 		return
 	}
 
@@ -129,7 +138,14 @@ func (h *JurorHandler) RespondToSummons(w http.ResponseWriter, r *http.Request) 
 
 	if err := h.summonsSvc.RespondToSummons(r.Context(), summonsID, &req, identity.FLT); err != nil {
 		h.logger.ErrorContext(r.Context(), "respond to summons failed", "error", err)
-		respondJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		switch {
+		case errors.Is(err, services.ErrNotFound):
+			respondJSON(w, http.StatusNotFound, map[string]string{"error": "summons not found"})
+		case errors.Is(err, services.ErrForbidden):
+			respondJSON(w, http.StatusForbidden, map[string]string{"error": "you do not own this summons"})
+		default:
+			respondJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to record response"})
+		}
 		return
 	}
 
@@ -182,7 +198,14 @@ func (h *JurorHandler) SubmitQuestionnaire(w http.ResponseWriter, r *http.Reques
 	q, err := h.eligibilitySvc.SubmitQuestionnaire(r.Context(), summonsID, identity.FLT, &sub)
 	if err != nil {
 		h.logger.ErrorContext(r.Context(), "submit questionnaire failed", "error", err)
-		respondJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		switch {
+		case errors.Is(err, services.ErrNotFound):
+			respondJSON(w, http.StatusNotFound, map[string]string{"error": "summons not found"})
+		case errors.Is(err, services.ErrForbidden):
+			respondJSON(w, http.StatusForbidden, map[string]string{"error": "you do not own this summons"})
+		default:
+			respondJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to submit questionnaire"})
+		}
 		return
 	}
 
@@ -214,8 +237,55 @@ func (h *JurorHandler) GetQuestionnaire(w http.ResponseWriter, r *http.Request) 
 		respondJSON(w, http.StatusNotFound, map[string]string{"error": "questionnaire not found"})
 		return
 	}
+	if q.RealMeSubjectID != identity.FLT {
+		respondJSON(w, http.StatusForbidden, map[string]string{"error": "you do not own this questionnaire"})
+		return
+	}
 
 	respondJSON(w, http.StatusOK, q)
+}
+
+// SubmitExcusal records a juror's excusal request with a reason and details.
+func (h *JurorHandler) SubmitExcusal(w http.ResponseWriter, r *http.Request) {
+	identity := realme.IdentityFromContext(r.Context())
+	if identity == nil {
+		respondJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+
+	summonsIDStr := chi.URLParam(r, "id")
+	summonsID, err := uuid.Parse(summonsIDStr)
+	if err != nil {
+		respondJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid summons id"})
+		return
+	}
+
+	var req models.ExcusalRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		respondJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+
+	if req.Reason == "" {
+		respondJSON(w, http.StatusBadRequest, map[string]string{"error": "reason is required"})
+		return
+	}
+
+	excusal, err := h.summonsSvc.SubmitExcusal(r.Context(), summonsID, identity.FLT, &req)
+	if err != nil {
+		h.logger.ErrorContext(r.Context(), "submit excusal failed", "error", err)
+		switch {
+		case errors.Is(err, services.ErrNotFound):
+			respondJSON(w, http.StatusNotFound, map[string]string{"error": "summons not found"})
+		case errors.Is(err, services.ErrForbidden):
+			respondJSON(w, http.StatusForbidden, map[string]string{"error": "you do not own this summons"})
+		default:
+			respondJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to submit excusal"})
+		}
+		return
+	}
+
+	respondJSON(w, http.StatusCreated, excusal)
 }
 
 // respondJSON writes a JSON response.
