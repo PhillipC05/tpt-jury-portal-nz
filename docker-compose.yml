@@ -1,0 +1,54 @@
+version: "3.9"
+
+services:
+  server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8082:8080"
+    environment:
+      LISTEN_ADDR: ":8080"
+      DATABASE_URL: "postgres://tptnz:tptnz_dev@localhost:5432/tptnz?sslmode=disable"
+      REALME_ENVIRONMENT: "mts"
+      REALME_CERT_FILE: "/certs/sp.crt"
+      REALME_KEY_FILE: "/certs/sp.key"
+      REALME_ENTITY_ID: "http://localhost:8082/auth/metadata"
+      REALME_ACS_URL: "http://localhost:8082/auth/callback"
+      REALME_IDP_METADATA_URL: "http://mock-idp:8081/metadata"
+    volumes:
+      - ./certs:/certs:ro
+    depends_on:
+      - db
+    restart: unless-stopped
+
+  web:
+    image: node:20-alpine
+    working_dir: /app
+    ports:
+      - "3008:3000"
+    environment:
+      NEXT_PUBLIC_API_URL: "http://localhost:8082"
+      NEXT_PUBLIC_REALME_ACS_URL: "http://localhost:8082/auth/callback"
+    volumes:
+      - ./web:/app
+    command: sh -c "npm install && npm run dev -- --port 3000 --hostname 0.0.0.0"
+    depends_on:
+      - server
+    restart: unless-stopped
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: tptnz
+      POSTGRES_PASSWORD: tptnz_dev
+      POSTGRES_DB: tptnz
+    ports:
+      - "5436:5432"
+    volumes:
+      - pgdata-jury:/var/lib/postgresql/data
+      - ./migrations:/docker-entrypoint-initdb.d
+    restart: unless-stopped
+
+volumes:
+  pgdata-jury:
