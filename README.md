@@ -22,7 +22,7 @@ A digital jury summons management system for New Zealand courts, integrating Rea
 ## Architecture
 
 ```
-packages/app-jury-portal/
+tpt-jury-portal-nz/
 ├── cmd/server/main.go          # HTTP entrypoint
 ├── internal/
 │   ├── models/jury.go           # Domain types (Summons, Questionnaire, Panel, Excusal)
@@ -36,6 +36,9 @@ packages/app-jury-portal/
 │       ├── court.go             # Court staff endpoints
 │       └── auth.go              # RealMe authentication
 ├── migrations/001_init.sql      # Database schema
+├── packages/
+│   ├── realme-go/               # SAML 2.0 RealMe Go library
+│   └── ui-shared/               # Shared React component library
 ├── web/                         # Next.js frontend
 ├── Dockerfile                   # Backend container
 ├── docker-compose.yml           # Full stack orchestration
@@ -77,7 +80,6 @@ psql -d tptnz -f migrations/001_init.sql
 **2. Backend**
 
 ```bash
-cd packages/app-jury-portal
 go mod download
 go run ./cmd/server
 ```
@@ -85,9 +87,9 @@ go run ./cmd/server
 **3. Frontend**
 
 ```bash
-cd packages/app-jury-portal/web
-npm install
-npm run dev -- --port 3000
+cd web
+pnpm install
+pnpm dev
 ```
 
 **4. Docker**
@@ -194,5 +196,4 @@ Production use requires Ministry of Justice approval in addition to DIA registra
 ## Testing
 
 ```bash
-cd packages/app-jury-portal
 go test ./...

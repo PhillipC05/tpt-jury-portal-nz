@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 
-interface EligibilityFormData {
+export interface EligibilityFormData {
   isNzCitizen: boolean;
   isResident: boolean;
   convictRecord: string;
@@ -25,7 +25,7 @@ export default function EligibilityForm({
   disqualificationReason,
 }: {
   summonsId: string;
-  onSubmit: (data: EligibilityFormData) => void;
+  onSubmit: (data: EligibilityFormData) => Promise<void> | void;
   submitted: boolean;
   disqualified?: boolean;
   disqualificationReason?: string;

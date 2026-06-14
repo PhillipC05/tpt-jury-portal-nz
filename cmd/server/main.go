@@ -90,6 +90,9 @@ func main() {
 	// CORS for web frontend
 	r.Use(corsMiddleware(cfg.AllowedOrigin))
 
+	// CSRF double-submit cookie protection on all state-changing requests
+	r.Use(portalmiddleware.CSRF)
+
 	// Health check
 	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

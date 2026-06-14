@@ -14,4 +14,4 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - PostgreSQL schema with Atlas migrations.
 - Docker Compose local development setup.
 
-[Unreleased]: https://github.com/tpt-nz/tpt-nz-public/compare/HEAD...HEAD
+[Unreleased]: https://github.com/tpt-nz/tpt-jury-portal-nz/compare/HEAD...HEAD
